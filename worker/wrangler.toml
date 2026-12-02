@@ -8,4 +8,4 @@ enabled = true
 [[d1_databases]]
 binding = "DB"
 database_name = "cots-sms"
-database_id = "FILL_WITH_YOUR_D1_ID"
+database_id = "e6537c0d-32cf-40ec-8e0c-dce182ea2647"

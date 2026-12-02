@@ -53,6 +53,21 @@ curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://cots-sms.<ID>.w
 curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 ```
 
+### نقاط إدارية على الـ worker
+
+```
+GET /          فحص حياة
+GET /setup     يربط ويبهوك تليجرام تلقائيًا   (هيدر X-Bench-Secret)
+GET /diag      البوت + الويبهوك + صاحب الشات  (هيدر X-Bench-Secret)
+POST /ingest   مستقبل الرسائل من التطبيق      (هيدر X-Bench-Secret)
+POST /tg       ويبهوك تليجرام                 (?k=WEBHOOK_SECRET)
+```
+
+```bash
+curl -H "X-Bench-Secret: $INGEST_SECRET" https://cots-sms.ahmedakram19.workers.dev/setup
+curl -H "X-Bench-Secret: $INGEST_SECRET" https://cots-sms.ahmedakram19.workers.dev/diag
+```
+
 ### أوامر البوت
 
 ```

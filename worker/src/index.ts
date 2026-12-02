@@ -388,6 +388,41 @@ export default {
       return json({ ok: true, service: "cots-sms", ts: Date.now() });
     }
 
+    if (url.pathname === "/setup") {
+      if (req.headers.get("x-bench-secret") !== env.INGEST_SECRET) {
+        return json({ ok: false }, 401);
+      }
+      const target = `${url.origin}/tg?k=${env.WEBHOOK_SECRET}`;
+      const res = await tg(env, "setWebhook", {
+        url: target,
+        allowed_updates: ["message", "callback_query"],
+      });
+      const info = await tg(env, "getWebhookInfo", {});
+      return json({
+        ok: !!res?.ok,
+        error: res?.description ?? null,
+        target,
+        info: info?.result ?? null,
+      });
+    }
+
+    if (url.pathname === "/diag") {
+      if (req.headers.get("x-bench-secret") !== env.INGEST_SECRET) {
+        return json({ ok: false }, 401);
+      }
+      const me = await tg(env, "getMe", {});
+      const wh = await tg(env, "getWebhookInfo", {});
+      return json({
+        ok: !!me?.ok,
+        bot: me?.result?.username ?? null,
+        botError: me?.description ?? null,
+        webhook: wh?.result?.url ?? null,
+        pending: wh?.result?.pending_update_count ?? null,
+        lastError: wh?.result?.last_error_message ?? null,
+        owner: env.OWNER_CHAT_ID,
+      });
+    }
+
     if (url.pathname === "/ingest") {
       if (req.method !== "POST") return json({ ok: false }, 405);
       try {
