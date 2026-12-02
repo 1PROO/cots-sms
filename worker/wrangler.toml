@@ -1,0 +1,11 @@
+name = "cots-sms"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cots-sms"
+database_id = "FILL_WITH_YOUR_D1_ID"

@@ -1,0 +1,26 @@
+# android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# worker
+worker/node_modules/
+worker/.wrangler/
+worker/dist/
+worker/.dev.vars
+
+# bench sheet — stays local
+AGENTS.md
+
+# os / junk
+Thumbs.db
+.DS_Store
+*.log
+.env
