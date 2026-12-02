@@ -1,12 +1,37 @@
+import PANEL from "../panel.html";
+
 export interface Env {
   DB: D1Database;
   BOT_TOKEN: string;
   OWNER_CHAT_ID: string;
   INGEST_SECRET: string;
   WEBHOOK_SECRET: string;
+  PANEL_KEY: string;
+}
+
+interface Cfg {
+  url: string;
+  capture: boolean;
+  forward: boolean;
+  lock: boolean;
+  refresh: number;
+  apps: string[];
+  senders: string[];
+  senderMode: "off" | "allow" | "block";
 }
 
 const HEAD = { "content-type": "application/json" };
+
+const DEFAULTS: Cfg = {
+  url: "https://cots.codro.me",
+  capture: true,
+  forward: true,
+  lock: false,
+  refresh: 300,
+  apps: [],
+  senders: [],
+  senderMode: "off",
+};
 
 const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), { status, headers: HEAD });
@@ -82,12 +107,62 @@ const card = (m: Row): string =>
   `${esc(clip(m.body, 3400))}\n` +
   `<code>${hhmm(m.ts)}</code>`;
 
+/* ---------- config ---------- */
+
+const strList = (v: unknown): string[] =>
+  Array.isArray(v)
+    ? v.map((x) => String(x).trim()).filter((x) => x.length > 0).slice(0, 200)
+    : [];
+
+function normCfg(input: any, base: Cfg = DEFAULTS): Cfg {
+  const o = input && typeof input === "object" ? input : {};
+  const rawUrl = String(o.url ?? base.url).trim();
+  const url = /^https?:\/\/\S+$/i.test(rawUrl) ? rawUrl : base.url;
+  const mode = String(o.senderMode ?? base.senderMode);
+  return {
+    url,
+    capture: o.capture === undefined ? base.capture : !!o.capture,
+    forward: o.forward === undefined ? base.forward : !!o.forward,
+    lock: o.lock === undefined ? base.lock : !!o.lock,
+    refresh: Math.min(Math.max(Number(o.refresh ?? base.refresh) || base.refresh, 60), 3600),
+    apps: o.apps === undefined ? base.apps : strList(o.apps),
+    senders: o.senders === undefined ? base.senders : strList(o.senders),
+    senderMode: mode === "allow" || mode === "block" ? mode : "off",
+  };
+}
+
+async function loadCfg(env: Env): Promise<Cfg> {
+  const row = await env.DB.prepare("SELECT v FROM settings WHERE k = 'cfg'").first<{ v: string }>();
+  if (!row?.v) return { ...DEFAULTS };
+  try {
+    return normCfg(JSON.parse(row.v));
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+async function saveCfg(env: Env, cfg: Cfg): Promise<void> {
+  await env.DB.prepare("INSERT OR REPLACE INTO settings (k, v) VALUES ('cfg', ?)")
+    .bind(JSON.stringify(cfg))
+    .run();
+}
+
+function allowed(cfg: Cfg, pkg: string, sender: string): boolean {
+  if (cfg.apps.length && pkg !== "sms" && !cfg.apps.includes(pkg)) return false;
+  if (cfg.senderMode === "off" || !cfg.senders.length) return true;
+  const low = sender.toLowerCase();
+  const hit = cfg.senders.some((s) => low.includes(s.toLowerCase()));
+  return cfg.senderMode === "block" ? !hit : hit;
+}
+
 async function isMuted(env: Env, pkg: string): Promise<boolean> {
   const r = await env.DB.prepare("SELECT v FROM settings WHERE k = ?")
     .bind("mute:" + pkg)
     .first();
   return !!r;
 }
+
+/* ---------- ingest ---------- */
 
 async function ingest(req: Request, env: Env): Promise<Response> {
   if (req.headers.get("x-bench-secret") !== env.INGEST_SECRET) {
@@ -111,6 +186,10 @@ async function ingest(req: Request, env: Env): Promise<Response> {
   const gid = String(b.groupKey ?? pkg).slice(0, 200);
   const hash = String(b.hash ?? `${pkg}|${ts}|${body}`).slice(0, 128);
 
+  const cfg = await loadCfg(env);
+  if (!cfg.capture || !cfg.forward) return json({ ok: true, skipped: "off" });
+  if (!allowed(cfg, pkg, sender)) return json({ ok: true, skipped: "filter" });
+
   const ins = await env.DB.prepare(
     "INSERT OR IGNORE INTO messages (hash, ts, source, pkg, sender, body, gid) VALUES (?,?,?,?,?,?,?)",
   )
@@ -126,18 +205,21 @@ async function ingest(req: Request, env: Env): Promise<Response> {
   return json({ ok: true });
 }
 
+/* ---------- telegram ---------- */
+
 const HELP =
-  "<b>cots-sms</b> — داشبورد الرسائل\n\n" +
+  "<b>cots-sms</b>\n\n" +
   "/recent [n]  آخر الرسائل\n" +
   "/today  رسائل النهارده\n" +
-  "/search كلمة  بحث في النص\n" +
-  "/from اسم  كل رسائل شخص\n" +
-  "/apps  التطبيقات وعدد رسائلها\n" +
+  "/search كلمة  بحث\n" +
+  "/from اسم  رسائل شخص\n" +
+  "/apps  التطبيقات\n" +
   "/stats  إحصائيات\n" +
-  "/mute pkg  كتم تطبيق\n" +
-  "/unmute pkg  رفع الكتم\n" +
-  "/muted  المكتم\n\n" +
-  "كل رسالة جديدة بتوصل هنا لوحدها.";
+  "/mute pkg · /unmute pkg · /muted\n\n" +
+  "<b>التحكم</b>\n" +
+  "/url رابط  الموقع اللي التطبيق يفتحه\n" +
+  "/cfg  الإعدادات الحالية\n\n" +
+  "اللوحة الكاملة: /panel على نفس الدومين.";
 
 async function onUpdate(update: any, env: Env): Promise<void> {
   const cb = update?.callback_query;
@@ -195,9 +277,42 @@ async function onUpdate(update: any, env: Env): Promise<void> {
     case "/muted":
       await listMuted(env, chatId);
       break;
+    case "/url":
+      await setUrl(env, chatId, arg);
+      break;
+    case "/cfg":
+      await showCfg(env, chatId);
+      break;
     default:
       await say(env, chatId, HELP);
   }
+}
+
+async function setUrl(env: Env, chatId: string, url: string): Promise<void> {
+  if (!/^https?:\/\/\S+$/i.test(url)) {
+    await say(env, chatId, "ابعت رابط كامل: /url https://cots.codro.me");
+    return;
+  }
+  const cfg = await loadCfg(env);
+  cfg.url = url;
+  await saveCfg(env, cfg);
+  await say(env, chatId, "التطبيق هيفتح: <code>" + esc(url) + "</code>");
+}
+
+async function showCfg(env: Env, chatId: string): Promise<void> {
+  const c = await loadCfg(env);
+  await say(
+    env,
+    chatId,
+    "<b>الإعدادات</b>\n\n" +
+      "الموقع: <code>" + esc(c.url) + "</code>\n" +
+      "التسجيل: " + (c.capture ? "شغال" : "مقفول") + "\n" +
+      "الإرسال: " + (c.forward ? "شغال" : "مقفول") + "\n" +
+      "القفل: " + (c.lock ? "مفعّل" : "مقفول") + "\n" +
+      "تحديث كل: " + c.refresh + "ث\n" +
+      "تطبيقات: " + (c.apps.length ? c.apps.map(label).join(", ") : "الكل") + "\n" +
+      "مرسلين: " + c.senderMode + (c.senders.length ? " · " + esc(c.senders.join(", ")) : ""),
+  );
 }
 
 async function recent(env: Env, chatId: string, n: number): Promise<void> {
@@ -237,7 +352,11 @@ async function today(env: Env, chatId: string): Promise<void> {
     await say(env, chatId, "مفيش رسائل النهارده.");
     return;
   }
-  await say(env, chatId, `<b>${rows.length}</b> في آخر القائمة — النهارده:\n\n` + rows.map(card).join("\n\n─\n\n"));
+  await say(
+    env,
+    chatId,
+    `<b>${rows.length}</b> النهارده:\n\n` + rows.map(card).join("\n\n─\n\n"),
+  );
 }
 
 async function search(env: Env, chatId: string, q: string): Promise<void> {
@@ -294,9 +413,7 @@ async function apps(env: Env, chatId: string): Promise<void> {
     { text: `${label(r.pkg)} · ${r.c}`, callback_data: `app:${r.pkg}` },
   ]);
 
-  await say(env, chatId, "<b>التطبيقات</b> — دوس على واحد تشوف رسائله:", {
-    inline_keyboard: buttons,
-  });
+  await say(env, chatId, "<b>التطبيقات</b> — دوس على واحد:", { inline_keyboard: buttons });
 }
 
 async function showApp(env: Env, chatId: string, pkg: string): Promise<void> {
@@ -311,21 +428,28 @@ async function showApp(env: Env, chatId: string, pkg: string): Promise<void> {
     await say(env, chatId, `مفيش رسائل من ${esc(label(pkg))}.`);
     return;
   }
-  await say(env, chatId, `<b>${esc(label(pkg))}</b> — آخر ١٠:\n\n` + rows.map(card).join("\n\n─\n\n"));
+  await say(
+    env,
+    chatId,
+    `<b>${esc(label(pkg))}</b> — آخر ١٠:\n\n` + rows.map(card).join("\n\n─\n\n"),
+  );
 }
 
 async function stats(env: Env, chatId: string): Promise<void> {
-  const total = (await env.DB.prepare("SELECT COUNT(*) AS c FROM messages").first<{ c: number }>())?.c ?? 0;
-  const week = (
-    await env.DB.prepare("SELECT COUNT(*) AS c FROM messages WHERE ts >= ?")
-      .bind(Date.now() - 7 * 86400_000)
-      .first<{ c: number }>()
-  )?.c ?? 0;
-  const today = (
-    await env.DB.prepare(
-      "SELECT COUNT(*) AS c FROM messages WHERE ts >= CAST(strftime('%s','now','start of day') AS INTEGER)*1000",
-    ).first<{ c: number }>()
-  )?.c ?? 0;
+  const total =
+    (await env.DB.prepare("SELECT COUNT(*) AS c FROM messages").first<{ c: number }>())?.c ?? 0;
+  const week =
+    (
+      await env.DB.prepare("SELECT COUNT(*) AS c FROM messages WHERE ts >= ?")
+        .bind(Date.now() - 7 * 86400_000)
+        .first<{ c: number }>()
+    )?.c ?? 0;
+  const today =
+    (
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS c FROM messages WHERE ts >= CAST(strftime('%s','now','start of day') AS INTEGER)*1000",
+      ).first<{ c: number }>()
+    )?.c ?? 0;
 
   const { results } = await env.DB.prepare(
     "SELECT pkg, COUNT(*) AS c FROM messages GROUP BY pkg ORDER BY c DESC LIMIT 5",
@@ -380,11 +504,132 @@ async function listMuted(env: Env, chatId: string): Promise<void> {
   );
 }
 
+/* ---------- panel api ---------- */
+
+const panelOk = (req: Request, env: Env): boolean =>
+  !!env.PANEL_KEY && req.headers.get("x-panel-key") === env.PANEL_KEY;
+
+async function panel(env: Env, url: URL): Promise<Response> {
+  const path = url.pathname;
+
+  if (path === "/panel") {
+    return new Response(PANEL, {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "x-frame-options": "DENY",
+      },
+    });
+  }
+
+  if (path === "/panel/config") {
+    const cfg = await loadCfg(env);
+    return json({ ok: true, cfg });
+  }
+
+  if (path === "/panel/apps") {
+    const { results } = await env.DB.prepare(
+      "SELECT pkg, COUNT(*) AS c FROM messages GROUP BY pkg ORDER BY c DESC LIMIT 40",
+    ).all<{ pkg: string; c: number }>();
+    const muted = await env.DB.prepare(
+      "SELECT k FROM settings WHERE k LIKE 'mute:%'",
+    ).all<{ k: string }>();
+    return json({
+      ok: true,
+      apps: (results ?? []).map((r) => ({ pkg: r.pkg, label: label(r.pkg), count: r.c })),
+      muted: (muted.results ?? []).map((r) => r.k.slice(5)),
+    });
+  }
+
+  if (path === "/panel/messages") {
+    const q = (url.searchParams.get("q") ?? "").trim();
+    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 60) || 60, 1), 200);
+    const like = `%${q}%`;
+    const { results } = await env.DB.prepare(
+      q
+        ? "SELECT * FROM messages WHERE body LIKE ? OR sender LIKE ? ORDER BY ts DESC LIMIT ?"
+        : "SELECT * FROM messages ORDER BY ts DESC LIMIT ?",
+    )
+      .bind(...(q ? [like, like, limit] : [limit]))
+      .all<Row>();
+    return json({ ok: true, messages: results ?? [] });
+  }
+
+  if (path === "/panel/status") {
+    const me = await tg(env, "getMe", {});
+    const wh = await tg(env, "getWebhookInfo", {});
+    return json({
+      ok: true,
+      bot: me?.result?.username ?? null,
+      webhook: wh?.result?.url ? true : false,
+      pending: wh?.result?.pending_update_count ?? null,
+    });
+  }
+
+  return json({ ok: false, error: "not found" }, 404);
+}
+
+async function panelWrite(req: Request, env: Env, url: URL): Promise<Response> {
+  const path = url.pathname;
+  let body: any = {};
+  try {
+    body = await req.json();
+  } catch {
+    body = {};
+  }
+
+  if (path === "/panel/config") {
+    const base = await loadCfg(env);
+    const next = normCfg(body, base);
+    await saveCfg(env, next);
+    return json({ ok: true, cfg: next });
+  }
+
+  if (path === "/panel/delete") {
+    const id = Number(body.id) || 0;
+    if (!id) return json({ ok: false }, 400);
+    await env.DB.prepare("DELETE FROM messages WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  if (path === "/panel/mute") {
+    const pkg = String(body.pkg ?? "").trim();
+    if (!pkg) return json({ ok: false }, 400);
+    if (body.on) {
+      await env.DB.prepare("INSERT OR REPLACE INTO settings (k, v) VALUES (?, '1')")
+        .bind("mute:" + pkg)
+        .run();
+    } else {
+      await env.DB.prepare("DELETE FROM settings WHERE k = ?").bind("mute:" + pkg).run();
+    }
+    return json({ ok: true });
+  }
+
+  return json({ ok: false, error: "not found" }, 404);
+}
+
+/* ---------- router ---------- */
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
 
-    if (req.method === "GET" && url.pathname === "/") {
+    if (url.pathname.startsWith("/panel")) {
+      if (url.pathname === "/panel" && req.method === "GET") return panel(env, url);
+      if (!panelOk(req, env)) return json({ ok: false, error: "unauthorized" }, 401);
+      if (req.method === "GET") return panel(env, url);
+      if (req.method === "POST") return panelWrite(req, env, url);
+      return json({ ok: false }, 405);
+    }
+
+    if (url.pathname === "/config" && req.method === "GET") {
+      if (req.headers.get("x-bench-secret") !== env.INGEST_SECRET) {
+        return json({ ok: false }, 401);
+      }
+      return json(await loadCfg(env));
+    }
+
+    if (url.pathname === "/" && req.method === "GET") {
       return json({ ok: true, service: "cots-sms", ts: Date.now() });
     }
 
@@ -441,7 +686,7 @@ export default {
         const update = await req.json();
         await onUpdate(update, env);
       } catch {
-        // never 500 the webhook: telegram retries forever
+        // never 500 the webhook
       }
       return json({ ok: true });
     }

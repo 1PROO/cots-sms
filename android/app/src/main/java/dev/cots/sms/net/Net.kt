@@ -1,9 +1,8 @@
 package dev.cots.sms.net
 
 import android.util.Log
-import dev.cots.sms.data.Cfg
+import dev.cots.sms.BuildConfig
 import dev.cots.sms.data.Labels
-import dev.cots.sms.data.Message
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -12,6 +11,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+data class Out(
+    val source: String,
+    val pkg: String,
+    val sender: String,
+    val body: String,
+    val ts: Long,
+    val groupKey: String,
+    val hash: String
+)
 
 object Net {
 
@@ -23,69 +32,27 @@ object Net {
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    fun push(cfg: Cfg, m: Message) {
+    fun push(m: Out) {
         try {
-            if (cfg.direct) direct(cfg, m) else worker(cfg, m)
+            val req = Request.Builder()
+                .url(BuildConfig.WORKER_URL.trimEnd('/') + "/ingest")
+                .header("X-Bench-Secret", BuildConfig.INGEST_SECRET)
+                .post(payload(m).toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) Log.w(TAG, "ingest " + r.code)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "push failed: " + (t.message ?: t.javaClass.simpleName))
         }
     }
 
-    fun probe(cfg: Cfg): String {
-        val sample = Message(
-            source = "test",
-            pkg = "sms",
-            sender = "cots-sms",
-            body = "اختبار من البنش — " + stamp(System.currentTimeMillis()),
-            ts = System.currentTimeMillis(),
-            groupKey = "probe",
-            hash = "probe-" + System.currentTimeMillis()
-        )
-        return try {
-            if (cfg.direct) {
-                val res = direct(cfg, sample)
-                if (res) "تم الإرسال عبر البوت مباشرة" else "البوت رفض — راجع التوكن والـ chat id"
-            } else {
-                val res = worker(cfg, sample)
-                if (res) "تم الإرسال للـ worker" else "الـ worker رفض — راجع الرابط والسر"
-            }
-        } catch (t: Throwable) {
-            "فشل: " + (t.message ?: t.javaClass.simpleName)
-        }
+    fun banner(m: Out): String = buildString {
+        append(m.sender).append(" · ").append(Labels.of(m.pkg))
+        append('\n').append(m.body.take(100))
     }
 
-    private fun worker(cfg: Cfg, m: Message): Boolean {
-        val base = cfg.workerUrl.trim().trimEnd('/')
-        if (base.isEmpty()) return false
-        val req = Request.Builder()
-            .url(base + "/ingest")
-            .header("X-Bench-Secret", cfg.ingestSecret)
-            .post(payload(m).toRequestBody(jsonType))
-            .build()
-        client.newCall(req).execute().use { r -> return r.isSuccessful }
-    }
-
-    private fun direct(cfg: Cfg, m: Message): Boolean {
-        if (cfg.botToken.isBlank() || cfg.chatId.isBlank()) return false
-        val text = buildString {
-            append("<b>").append(html(m.sender)).append("</b>")
-            append(" · ").append(html(Labels.of(m.pkg)))
-            append('\n').append(html(m.body.take(3500)))
-            append('\n').append("<i>").append(stamp(m.ts)).append("</i>")
-        }
-        val body = buildString {
-            append("{\"chat_id\":\"").append(esc(cfg.chatId))
-            append("\",\"text\":\"").append(esc(text))
-            append("\",\"parse_mode\":\"HTML\",\"disable_web_page_preview\":true}")
-        }
-        val req = Request.Builder()
-            .url("https://api.telegram.org/bot" + cfg.botToken.trim() + "/sendMessage")
-            .post(body.toRequestBody(jsonType))
-            .build()
-        client.newCall(req).execute().use { r -> return r.isSuccessful }
-    }
-
-    private fun payload(m: Message): String = buildString {
+    private fun payload(m: Out): String = buildString {
         append('{')
         append("\"source\":\"").append(esc(m.source)).append("\",")
         append("\"pkg\":\"").append(esc(m.pkg)).append("\",")
@@ -97,7 +64,7 @@ object Net {
         append('}')
     }
 
-    private fun stamp(ts: Long): String =
+    fun stamp(ts: Long): String =
         SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(ts))
 
     private fun esc(s: String): String = buildString(s.length + 16) {
@@ -112,9 +79,4 @@ object Net {
             }
         }
     }
-
-    private fun html(s: String): String = s
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
 }

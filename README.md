@@ -1,145 +1,111 @@
 # cots-sms
 
-داشبورد رسائل شخصي: تطبيق اندرويد بيلقط SMS وإشعارات التطبيقات، يعرضها في شاشة واحدة على الجهاز، ويبعت نسخة لبوت تليجرام على طول. في نفس الريبو: worker على Cloudflare بيشغّل البوت ويخزّن الرسائل، و GitHub Actions بتطلع الـ APK جاهز للتحميل.
+تطبيق اندرويد بيفتح موقعك كأنه برنامج، وبياخد كل إعداداته من لوحة تحكم سحابية. الـ APK بيتثبت مرة واحدة، وبعدها الموقع هو اللي بيحدد كل حاجة: الصفحة اللي تفتح، اللي يتسجل، اللي يتبعت، ومين اللي رسائله تظهر.
 
 ```
-android/   تطبيق Kotlin + Compose + Room
-worker/    Cloudflare Worker + D1 + Telegram bot
+android/   قشرة WebView + التقاط SMS والإشعارات (مفيش واجهة إعدادات)
+worker/    Cloudflare Worker: لوحة /panel + بوت تليجرام + D1
 .github/   بناء الـ APK + نشر الـ worker
 ```
 
 ---
 
-## 1. البوت على تليجرام
-
-1. كلّم [@BotFather](https://t.me/BotFather) واعمل بوت جديد، خد التوكن.
-2. ابدأ محادثة مع البوت، ابعتله أي رسالة، وبعدين افتح:
+## الشكل
 
 ```
-https://api.telegram.org/bot<TOKEN>/getUpdates
+الموبايل                        Cloudflare
+┌───────────────┐   /config    ┌──────────────────────────┐
+│ WebView ← URL │ ←─────────── │ Worker                   │
+│ SMS + إشعارات │ ──────────→  │  /ingest → D1 → Telegram │
+└───────────────┘   /ingest    │  /panel  ← لوحة التحكم   │
+                               └──────────────────────────┘
 ```
 
-هتلاقي `"chat":{"id":123456789}` — ده الـ `OWNER_CHAT_ID`.
+- **التطبيق** بيقرا `/config` أول ما يفتح وكل فترة، وبيحمّل الموقع اللي فيها. لو مفيش شبكة، بيفتح آخر رابط محفوظ.
+- **كل الإعدادات** على السحابة — مفيش شاشة إعدادات في التطبيق، ولا سر مكتوب قدام أي حد.
+- **الرسائل** بتتحول من الجهاز للـ worker، تتخزن في D1، وتوصل لبوت تليجرام.
 
-> التوكن اللي بيتكتب في الكود أو يتعمله commit بيبقى ملك أي حد بيشوف الريبو. خليه في Secrets بس، ولو اتكتب في مكان عام اعمله revoke من BotFather فورًا.
+## اللوحة
 
-## 2. نشر الـ worker
+```
+https://cots-sms.ahmedakram19.workers.dev/panel
+```
+
+بمفتاح `PANEL_KEY` (بيتحط في الأسرار، مش في الكود).
+
+- الموقع الافتراضي اللي التطبيق يفتحه + كل كام ثانية يحدّث
+- تسجيل الرسائل / الإرسال للتليجرام — تشغيل وإيقاف
+- فلتر التطبيقات (واتساب، تليجرام، …) + كتم تطبيق
+- فلتر المرسلين: الكل / اللي في القائمة بس / الكل إلا القائمة
+- قفل بالبصمة
+- تصفح الرسائل، بحث، مسح
+- حالة البوت والويبهوك
+
+## أوامر البوت
+
+```
+/recent [n]   /today   /search كلمة   /from اسم
+/apps         /stats   /mute pkg      /unmute pkg   /muted
+/url رابط     /cfg
+```
+
+`/url` بيغيّر الصفحة اللي التطبيق بيفتحها من الشات على طول.
+
+## إعداد من الصفر
 
 ```bash
 cd worker
 npm install
 
-# 1) اعمل الداتابيز
-npx wrangler d1 create cots-sms
-# حط الـ database_id اللي طلع في wrangler.toml مكان FILL_WITH_YOUR_D1_ID
-
-# 2) حط الأسرار
-npx wrangler secret put BOT_TOKEN        # توكن البوت
-npx wrangler secret put OWNER_CHAT_ID    # رقم الشات
-npx wrangler secret put INGEST_SECRET    # أي سر طويل، ده اللي التطبيق بيبعته
-npx wrangler secret put WEBHOOK_SECRET   # أي سر تاني، بيدخل في رابط الويبهوك
-
-# 3) الجدول
+npx wrangler login
+npx wrangler d1 create cots-sms          # database_id → wrangler.toml
 npx wrangler d1 execute cots-sms --remote --file=./schema.sql
 
-# 4) النشر
+npx wrangler secret put BOT_TOKEN        # توكن البوت
+npx wrangler secret put OWNER_CHAT_ID    # رقم شاتك
+npx wrangler secret put INGEST_SECRET    # سر التطبيق
+npx wrangler secret put WEBHOOK_SECRET   # سر الويبهوك
+npx wrangler secret put PANEL_KEY        # مفتاح اللوحة
+
 npx wrangler deploy
-```
-
-بعد النشر، اربط الويبهوك (بدّل النطاق والسر):
-
-```bash
-curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://cots-sms.<ID>.workers.dev/tg?k=<WEBHOOK_SECRET>"
-curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
-```
-
-### نقاط إدارية على الـ worker
-
-```
-GET /          فحص حياة
-GET /setup     يربط ويبهوك تليجرام تلقائيًا   (هيدر X-Bench-Secret)
-GET /diag      البوت + الويبهوك + صاحب الشات  (هيدر X-Bench-Secret)
-POST /ingest   مستقبل الرسائل من التطبيق      (هيدر X-Bench-Secret)
-POST /tg       ويبهوك تليجرام                 (?k=WEBHOOK_SECRET)
-```
-
-```bash
 curl -H "X-Bench-Secret: $INGEST_SECRET" https://cots-sms.ahmedakram19.workers.dev/setup
-curl -H "X-Bench-Secret: $INGEST_SECRET" https://cots-sms.ahmedakram19.workers.dev/diag
 ```
 
-### أوامر البوت
+بعدها افتح `/panel` وحدد الموقع.
 
-```
-/recent [n]      آخر الرسائل
-/today           رسائل النهارده
-/search كلمة     بحث في النص
-/from اسم        كل رسائل شخص
-/apps            التطبيقات وعدد رسائلها (أزرار)
-/stats           إحصائيات + أعلى ٥ تطبيقات
-/mute <pkg>      كتم تطبيق
-/unmute <pkg>    رفع الكتم
-/muted           اللي مكتوم
-```
+## بناء الـ APK
 
-كل رسالة جديدة بتوصل للشات لوحدها كـ HTML formatted. البوت بيرد على صاحب الشات بس (`OWNER_CHAT_ID`)، أي شات تاني بيتجاهله.
+من GitHub: كل push على `android/**` بيطلع artifact اسمه `cots-sms-debug`، و tag `v2.0.0` بينشره في Releases.
 
-## 3. التطبيق
-
-### من GitHub Actions
-
-كل push على `android/**` بيبني APK. نزّله من:
-
-```
-Actions → android → آخر run → Artifacts → cots-sms-debug
-```
-
-ولو عملت tag `v1.0.0` بيتنشر في Releases على طول.
-
-### من الجهاز
-
-محتاج JDK 17 و Android SDK (platform 35) و Gradle 8.11+. لو مش عندك wrapper:
+محليًا:
 
 ```bash
 cd android
-gradle wrapper --gradle-version 8.11.1   # مرة واحدة بس
+gradle wrapper --gradle-version 8.11.1   # مرة واحدة
 ./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-من غير adb: انسخ الـ APK على الموبايل وثبّته، وفعّل «تثبيت من مصادر غير معروفة» للتطبيق اللي بتفتح بيه الملف.
+الرابط والسر محقونين في `BuildConfig` جوه `android/app/build.gradle.kts` — تغييرهم يعني APK جديد، لكن تغيير **أي إعداد تاني** مش محتاج أي إعادة تثبيت.
 
-### أول تشغيل
-
-1. **صلاحية الرسائل** — من البانر أو الإعدادات.
-2. **قراءة الإشعارات** — Settings → Notification access → فعّل cots-sms. من غيرها مش هيقدر يقرا واتساب/تليجرام.
-3. **الإعدادات → طريقة الإرسال**:
-   - `Worker` — حط رابط الـ worker و`INGEST_SECRET` (الوضع الكامل، البوت بيرد على الأوامر).
-   - `Telegram مباشر` — حط التوكن والـ chat id (بدون سيرفر، إرسال بس من غير أوامر).
-4. **جرّب الإرسال** — لو ظهرت رسالة الاختبار في الشات، الطريق شغال.
-5. **استثناء من توفير البطارية** — Xiaomi/Huawei/Samsung بيقتلوا خدمات الخلفية.
-
-## 4. أسرار الريبو لـ Actions
-
-`Settings → Secrets and variables → Actions`:
+## نقاط الـ worker
 
 ```
-CLOUDFLARE_API_TOKEN    لازم للنشر (Workers + D1 edit)
-CLOUDFLARE_ACCOUNT_ID
-BOT_TOKEN
-OWNER_CHAT_ID
-INGEST_SECRET
-WEBHOOK_SECRET
+GET  /            فحص حياة
+GET  /config      الإعدادات للتطبيق        (X-Bench-Secret)
+GET  /panel       لوحة التحكم              (X-Panel-Key)
+GET  /setup       ربط الويبهوك             (X-Bench-Secret)
+GET  /diag        حالة البوت               (X-Bench-Secret)
+POST /ingest      مستقبل الرسائل           (X-Bench-Secret)
+POST /tg          ويبهوك تليجرام           (?k=WEBHOOK_SECRET)
 ```
-
-الـ workflow بتاع الـ worker بيتخطى النشر بهدوء لو `CLOUDFLARE_API_TOKEN` مش موجود.
 
 ## حدود معروفة
 
-- **RCS** في Google Messages مش بيرمي `SMS_RECEIVED` — بيتلقط من الإشعار.
-- تطبيقات بتخفي نص الإشعار على شاشة القفل (`setPublicVersion`) — الاسم بس بيبان.
-- وقت البوت بيحسب بالتوقيت العالمي (UTC) — الرسالة نفسها فيها التاريخ الصح من الجهاز.
-- مفيش تخزين سحابي إلا اختياريًا في D1، والمخزن الأساسي على الموبايل.
+- **Web Push** في PWA مش شغال جوه WebView — التنبيهات بتيجي من بوت تليجرام.
+- RCS في Google Messages بيتلقط من الإشعار، مش من `SMS_RECEIVED`.
+- تطبيقات بتخفي نص الإشعار على شاشة القفل — الاسم بس بيبان.
+- وقت البوت UTC؛ الرسالة نفسها فيها توقيت الجهاز.
+- السر محقون في الـ APK — أي حد يفك الـ APK بيشوفه. متوزّعش الـ APK.
 
 ---
 

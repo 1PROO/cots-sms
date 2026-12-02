@@ -5,6 +5,11 @@ compatibility_date = "2025-01-01"
 [observability]
 enabled = true
 
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
 [[d1_databases]]
 binding = "DB"
 database_name = "cots-sms"

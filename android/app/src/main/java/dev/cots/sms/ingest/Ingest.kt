@@ -1,9 +1,9 @@
 package dev.cots.sms.ingest
 
 import android.content.Context
-import dev.cots.sms.BenchApp
-import dev.cots.sms.data.Message
 import dev.cots.sms.net.Net
+import dev.cots.sms.net.Out
+import dev.cots.sms.net.Remote
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -12,6 +12,10 @@ import java.security.MessageDigest
 object Ingest {
 
     private val scope = CoroutineScope(Dispatchers.IO)
+    private val recent = object : LinkedHashMap<String, Boolean>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+            size > 200
+    }
 
     fun accept(
         ctx: Context,
@@ -25,31 +29,30 @@ object Ingest {
         val text = body.trim()
         if (text.isEmpty()) return
 
-        val app = ctx.applicationContext as? BenchApp ?: return
-        val cfg = app.settings.state.value
-        if (!cfg.capture) return
-        if (cfg.whitelist.isNotEmpty() && pkg != "sms" && pkg !in cfg.whitelist) return
+        val rc = Remote.current()
+        if (!rc.capture || !rc.forward) return
+        if (!Remote.allowApp(pkg)) return
+        if (!Remote.allowSender(sender)) return
 
         val clean = text.take(4000)
-        val rec = Message(
+        val hash = sha256(pkg + "|" + groupKey + "|" + clean + "|" + (ts / 1000))
+
+        synchronized(recent) {
+            if (recent.containsKey(hash)) return
+            recent[hash] = true
+        }
+
+        val out = Out(
             source = source,
             pkg = pkg,
             sender = sender.ifBlank { "unknown" }.take(200),
             body = clean,
             ts = ts,
             groupKey = groupKey.ifBlank { pkg }.take(300),
-            hash = sha256(pkg + "|" + groupKey + "|" + clean + "|" + (ts / 1000))
+            hash = hash
         )
 
-        scope.launch {
-            val id = try {
-                app.db.messages().insert(rec)
-            } catch (t: Throwable) {
-                return@launch
-            }
-            if (id == -1L) return@launch
-            if (cfg.forward) Net.push(cfg, rec)
-        }
+        scope.launch { Net.push(out) }
     }
 
     private fun sha256(s: String): String {

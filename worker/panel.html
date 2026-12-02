@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>cots-sms · لوحة التحكم</title>
+<style>
+  :root{
+    --bg:#0b0d10; --card:#12161b; --line:#1f2731; --ink:#e6edf3;
+    --dim:#93a1b0; --acc:#7ce7c8; --warn:#ffb4a2; --bad:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.6 "Segoe UI",system-ui,-apple-system,sans-serif}
+  header{position:sticky;top:0;z-index:5;background:rgba(11,13,16,.92);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--line);
+    padding:14px 16px;display:flex;align-items:center;gap:10px}
+  header b{font-size:16px;letter-spacing:.5px}
+  header .dot{width:8px;height:8px;border-radius:50%;background:var(--acc)}
+  header .sp{flex:1}
+  header small{color:var(--dim)}
+  main{max-width:820px;margin:0 auto;padding:16px 14px 90px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:14px;margin-bottom:14px}
+  .card h2{margin:0 0 10px;font-size:14px;color:var(--acc);font-weight:600}
+  label.row{display:flex;align-items:center;gap:10px;padding:6px 0}
+  label.row span{flex:1}
+  input[type=text],input[type=password],input[type=number],textarea,select{
+    width:100%;background:#0e1318;border:1px solid var(--line);border-radius:10px;
+    color:var(--ink);padding:10px;font:inherit;outline:none}
+  input:focus,textarea:focus,select:focus{border-color:var(--acc)}
+  textarea{min-height:90px;resize:vertical;direction:ltr}
+  .hint{color:var(--dim);font-size:12px;margin:6px 0 0}
+  .btn{background:var(--acc);color:#06231c;border:0;border-radius:10px;
+    padding:10px 16px;font:inherit;font-weight:700;cursor:pointer}
+  .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+  .btn.tiny{padding:5px 10px;font-size:12px;font-weight:600}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media(max-width:560px){.grid{grid-template-columns:1fr}}
+  .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
+    border-radius:999px;padding:5px 10px;margin:0 0 6px 6px;font-size:13px;background:#0e1318}
+  .chip b{font-weight:600}
+  .chip i{color:var(--dim);font-style:normal;font-size:11px}
+  .msg{border-bottom:1px solid var(--line);padding:10px 0}
+  .msg:last-child{border:0}
+  .msg .top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+  .msg .who{font-weight:700}
+  .msg .pkg{color:var(--acc);font-size:12px}
+  .msg .t{color:var(--dim);font-size:12px;margin-inline-start:auto}
+  .msg .body{color:#c9d6e2;white-space:pre-wrap;word-break:break-word;margin-top:4px}
+  .msg .acts{margin-top:6px;display:flex;gap:8px}
+  #savebar{position:fixed;inset-inline:0;bottom:0;padding:10px 14px;
+    background:linear-gradient(to top,var(--bg) 60%,transparent);display:flex;gap:10px}
+  #savebar .btn{flex:1}
+  #login{position:fixed;inset:0;background:var(--bg);display:flex;
+    align-items:center;justify-content:center;padding:24px;z-index:20}
+  #login .box{width:100%;max-width:340px;display:grid;gap:12px}
+  .toast{position:fixed;bottom:80px;inset-inline:0;text-align:center;
+    color:var(--acc);font-size:13px;opacity:0;transition:.25s}
+  .toast.on{opacity:1}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="login" class="hidden">
+  <div class="box">
+    <b style="font-size:20px">cots-sms</b>
+    <p class="hint" style="margin:0">ادخل مفتاح اللوحة</p>
+    <input id="key" type="password" placeholder="panel key" autocomplete="current-password">
+    <button class="btn" id="enter">دخول</button>
+  </div>
+</div>
+
+<header>
+  <span class="dot"></span><b>cots-sms</b>
+  <span class="sp"></span>
+  <small id="stat">…</small>
+</header>
+
+<main>
+  <section class="card">
+    <h2>الموقع اللي التطبيق يفتحه</h2>
+    <input id="url" type="text" placeholder="https://cots.codro.me" spellcheck="false">
+    <p class="hint">التطبيق بيسحب الإعداد دي لوحده كل فترة — مش محتاج تمسح الـ APK.</p>
+    <div class="grid" style="margin-top:10px">
+      <div>
+        <label class="hint">كل كام ثانية يحدّث</label>
+        <input id="refresh" type="number" min="60" max="3600" step="30">
+      </div>
+      <div>
+        <label class="row" style="padding-top:22px">
+          <span>قفل بالبصمة</span>
+          <input id="lock" type="checkbox">
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>الالتقاط</h2>
+    <label class="row"><span>تسجيل الرسائل</span><input id="capture" type="checkbox"></label>
+    <label class="row"><span>الإرسال للتليجرام</span><input id="forward" type="checkbox"></label>
+  </section>
+
+  <section class="card">
+    <h2>فلتر التطبيقات</h2>
+    <div id="apps"><span class="hint">…</span></div>
+    <p class="hint">لو مفيش اختيار، كل التطبيقات بتتسجل. SMS دايمًا داخل.</p>
+  </section>
+
+  <section class="card">
+    <h2>فلتر المرسلين</h2>
+    <select id="mode">
+      <option value="off">الكل</option>
+      <option value="allow">اللي في القائمة بس</option>
+      <option value="block">كل حاجة إلا اللي في القائمة</option>
+    </select>
+    <textarea id="senders" placeholder="ماما&#10;+201234567890&#10;البنك" spellcheck="false" style="margin-top:10px"></textarea>
+    <p class="hint">سطر لكل اسم. المطابقة جزئية وغير حساسة للحالة.</p>
+  </section>
+
+  <section class="card">
+    <h2>الرسائل</h2>
+    <div style="display:flex;gap:8px">
+      <input id="q" type="text" placeholder="بحث">
+      <button class="btn ghost tiny" id="search">بحث</button>
+    </div>
+    <div id="msgs" style="margin-top:10px"><span class="hint">…</span></div>
+  </section>
+</main>
+
+<div id="savebar">
+  <button class="btn" id="save">حفظ</button>
+  <button class="btn ghost" id="reload">تحديث</button>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let KEY = localStorage.getItem("cots-panel-key") || "";
+let CFG = null;
+let APP_STATE = { apps: [], muted: [] };
+
+function toast(t) {
+  const el = $("#toast");
+  el.textContent = t;
+  el.classList.add("on");
+  setTimeout(() => el.classList.remove("on"), 1800);
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: { "content-type": "application/json", "x-panel-key": KEY, ...(opts.headers || {}) },
+  });
+  if (r.status === 401) {
+    $("#login").classList.remove("hidden");
+    throw new Error("unauthorized");
+  }
+  return r.json();
+}
+
+function showLogin() {
+  $("#login").classList.remove("hidden");
+}
+
+function fmt(ts) {
+  try {
+    return new Date(ts).toLocaleString("ar-EG", {
+      day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+  } catch (e) { return ""; }
+}
+
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderApps() {
+  const box = $("#apps");
+  if (!APP_STATE.apps.length) {
+    box.innerHTML = '<span class="hint">مفيش تطبيقات مسجّلة لسه</span>';
+    return;
+  }
+  const picked = new Set((CFG && CFG.apps) || []);
+  box.innerHTML = APP_STATE.apps.map((a) => {
+    const muted = APP_STATE.muted.includes(a.pkg);
+    return '<span class="chip">' +
+      '<input type="checkbox" data-pkg="' + esc(a.pkg) + '"' + (picked.has(a.pkg) ? " checked" : "") + '>' +
+      '<b>' + esc(a.label) + '</b><i>' + a.count + '</i>' +
+      '<button class="btn tiny ghost" data-mute="' + esc(a.pkg) + '" data-on="' + (muted ? "0" : "1") + '">' +
+      (muted ? "رفع الكتم" : "كتم") + '</button></span>';
+  }).join("");
+}
+
+function renderCfg() {
+  if (!CFG) return;
+  $("#url").value = CFG.url || "";
+  $("#refresh").value = CFG.refresh || 300;
+  $("#lock").checked = !!CFG.lock;
+  $("#capture").checked = !!CFG.capture;
+  $("#forward").checked = !!CFG.forward;
+  $("#mode").value = CFG.senderMode || "off";
+  $("#senders").value = (CFG.senders || []).join("\n");
+  renderApps();
+}
+
+async function loadAll() {
+  const [cfg, apps, status] = await Promise.all([
+    api("/panel/config"),
+    api("/panel/apps"),
+    api("/panel/status"),
+  ]);
+  CFG = cfg.cfg;
+  APP_STATE = { apps: apps.apps || [], muted: apps.muted || [] };
+  $("#stat").textContent = (status.bot ? "@" + status.bot : "بوت؟") +
+    " · " + (status.webhook ? "مربوط" : "ويبهوك مقفول");
+  renderCfg();
+  await loadMsgs();
+}
+
+async function loadMsgs() {
+  const q = $("#q").value.trim();
+  const r = await api("/panel/messages?limit=60&q=" + encodeURIComponent(q));
+  const rows = r.messages || [];
+  $("#msgs").innerHTML = rows.length
+    ? rows.map((m) =>
+        '<div class="msg"><div class="top">' +
+        '<span class="who">' + esc(m.sender) + '</span>' +
+        '<span class="pkg">' + esc(m.pkg) + '</span>' +
+        '<span class="t">' + fmt(m.ts) + '</span></div>' +
+        '<div class="body">' + esc(m.body) + '</div>' +
+        '<div class="acts"><button class="btn tiny ghost" data-del="' + m.id + '">امسح</button></div></div>'
+      ).join("")
+    : '<span class="hint">مفيش رسائل</span>';
+}
+
+async function save() {
+  const picked = Array.from(document.querySelectorAll("#apps input[type=checkbox]"))
+    .filter((c) => c.checked)
+    .map((c) => c.dataset.pkg);
+  const body = {
+    url: $("#url").value.trim(),
+    refresh: Number($("#refresh").value) || 300,
+    lock: $("#lock").checked,
+    capture: $("#capture").checked,
+    forward: $("#forward").checked,
+    senderMode: $("#mode").value,
+    senders: $("#senders").value.split("\n").map((s) => s.trim()).filter(Boolean),
+    apps: picked,
+  };
+  const r = await api("/panel/config", { method: "POST", body: JSON.stringify(body) });
+  CFG = r.cfg;
+  renderCfg();
+  toast("اتحفظ");
+}
+
+$("#enter").addEventListener("click", async () => {
+  KEY = $("#key").value.trim();
+  localStorage.setItem("cots-panel-key", KEY);
+  try {
+    await loadAll();
+    $("#login").classList.add("hidden");
+    toast("أهلاً");
+  } catch (e) {
+    localStorage.removeItem("cots-panel-key");
+    $("#login").classList.remove("hidden");
+  }
+});
+
+$("#key").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#enter").click(); });
+$("#save").addEventListener("click", () => save().catch(() => {}));
+$("#reload").addEventListener("click", () => loadAll().catch(() => {}));
+$("#search").addEventListener("click", () => loadMsgs().catch(() => {}));
+$("#q").addEventListener("keydown", (e) => { if (e.key === "Enter") loadMsgs().catch(() => {}); });
+
+document.addEventListener("click", async (e) => {
+  const del = e.target.dataset && e.target.dataset.del;
+  if (del) {
+    await api("/panel/delete", { method: "POST", body: JSON.stringify({ id: Number(del) }) });
+    await loadMsgs();
+    return;
+  }
+  const mute = e.target.dataset && e.target.dataset.mute;
+  if (mute) {
+    const on = e.target.dataset.on === "1";
+    await api("/panel/mute", { method: "POST", body: JSON.stringify({ pkg: mute, on }) });
+    const apps = await api("/panel/apps");
+    APP_STATE = { apps: apps.apps || [], muted: apps.muted || [] };
+    renderApps();
+    toast(on ? "اتكتم" : "اتفتح");
+  }
+});
+
+(async function boot() {
+  if (!KEY) { showLogin(); return; }
+  try { await loadAll(); } catch (e) { showLogin(); }
+})();
+</script>
+</body>
+</html>

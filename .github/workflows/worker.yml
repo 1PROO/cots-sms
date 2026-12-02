@@ -69,8 +69,10 @@ jobs:
           OWNER_CHAT_ID: ${{ secrets.OWNER_CHAT_ID }}
           INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          PANEL_KEY: ${{ secrets.PANEL_KEY }}
         run: |
           echo "$BOT_TOKEN"       | npx wrangler secret put BOT_TOKEN
           echo "$OWNER_CHAT_ID"   | npx wrangler secret put OWNER_CHAT_ID
           echo "$INGEST_SECRET"   | npx wrangler secret put INGEST_SECRET
           echo "$WEBHOOK_SECRET"  | npx wrangler secret put WEBHOOK_SECRET
+          echo "$PANEL_KEY"       | npx wrangler secret put PANEL_KEY
