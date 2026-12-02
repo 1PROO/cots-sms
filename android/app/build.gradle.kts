@@ -29,6 +29,15 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        create("stable") {
+            storeFile = file("keystore/debug.jks")
+            storePassword = "cots2026"
+            keyAlias = "cots"
+            keyPassword = "cots2026"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -39,9 +48,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("stable")
+        }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("stable")
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

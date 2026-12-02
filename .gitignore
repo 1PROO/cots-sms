@@ -9,6 +9,7 @@ android/.kotlin/
 *.aab
 *.keystore
 *.jks
+!android/app/keystore/debug.jks
 
 # worker
 worker/node_modules/
